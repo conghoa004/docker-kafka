@@ -1,0 +1,117 @@
+x-kafka-env: &kafka-env
+  # KRaft cluster (3-node quorum, no ZooKeeper)
+  CLUSTER_ID: ${KAFKA_CLUSTER_ID:-weRPd6pkSEGohjZAt3icMQ}
+  KAFKA_PROCESS_ROLES: broker,controller
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+
+  # Dual listeners: internal Docker network + host machine
+  KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093,PLAINTEXT_HOST://0.0.0.0:9092
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+  KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+  # Storage & production-grade durability
+  KAFKA_LOG_DIRS: /var/lib/kafka/data
+  KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+  KAFKA_MIN_INSYNC_REPLICAS: 2
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+  KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 3
+  KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 2
+  KAFKA_UNCLEAN_LEADER_ELECTION_ENABLE: "false"
+  KAFKA_AUTO_CREATE_TOPICS_ENABLE: ${KAFKA_AUTO_CREATE_TOPICS_ENABLE:-false}
+  KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: ${KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS:-3000}
+
+  # JVM heap tuned for multi-node local Docker
+  KAFKA_HEAP_OPTS: ${KAFKA_HEAP_OPTS:--Xms256m -Xmx512m}
+  TZ: ${TZ:-Asia/Ho_Chi_Minh}
+
+x-kafka-common: &kafka-common
+  image: apache/kafka:${KAFKA_VERSION:-4.4.0}
+  restart: unless-stopped
+  networks:
+    - kafka_network
+  healthcheck:
+    test:
+      - CMD-SHELL
+      - /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server 127.0.0.1:29092 > /dev/null 2>&1
+    interval: 15s
+    timeout: 10s
+    retries: 10
+    start_period: 30s
+  stop_grace_period: 1m
+
+services:
+  kafka-1:
+    <<: *kafka-common
+    container_name: kafka-1
+    hostname: kafka-1
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 1
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-1:29092,PLAINTEXT_HOST://127.0.0.1:${KAFKA_1_PORT:-9092}
+    ports:
+      - "127.0.0.1:${KAFKA_1_PORT:-9092}:9092"
+    volumes:
+      - kafka_data_1:/var/lib/kafka/data
+
+  kafka-2:
+    <<: *kafka-common
+    container_name: kafka-2
+    hostname: kafka-2
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 2
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-2:29092,PLAINTEXT_HOST://127.0.0.1:${KAFKA_2_PORT:-9094}
+    ports:
+      - "127.0.0.1:${KAFKA_2_PORT:-9094}:9092"
+    volumes:
+      - kafka_data_2:/var/lib/kafka/data
+
+  kafka-3:
+    <<: *kafka-common
+    container_name: kafka-3
+    hostname: kafka-3
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 3
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-3:29092,PLAINTEXT_HOST://127.0.0.1:${KAFKA_3_PORT:-9096}
+    ports:
+      - "127.0.0.1:${KAFKA_3_PORT:-9096}:9092"
+    volumes:
+      - kafka_data_3:/var/lib/kafka/data
+
+  kafka-ui:
+    image: kafbat/kafka-ui:${KAFKA_UI_VERSION:-v1.5.1}
+    container_name: kafka-ui
+    restart: unless-stopped
+    depends_on:
+      kafka-1:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
+      kafka-3:
+        condition: service_healthy
+    environment:
+      KAFKA_CLUSTERS_0_NAME: ${KAFKA_CLUSTER_NAME:-local}
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka-1:29092,kafka-2:29092,kafka-3:29092
+      DYNAMIC_CONFIG_ENABLED: "true"
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+    ports:
+      - "127.0.0.1:${KAFKA_UI_PORT:-8082}:8080"
+    networks:
+      - kafka_network
+
+networks:
+  kafka_network:
+    name: kafka_network
+    driver: bridge
+
+volumes:
+  kafka_data_1:
+    name: kafka_data_1
+  kafka_data_2:
+    name: kafka_data_2
+  kafka_data_3:
+    name: kafka_data_3
